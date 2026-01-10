@@ -1,0 +1,31 @@
+[package]
+name = "gg-program-resurrect"
+description = "Resurrect onchain Solana programs by reconstructing historical binaries from upgrade buffer writes, even after they have been upgraded."
+authors = ["Chris Chang <chris@tryghost.xyz>", "George Datskos <george@tryghost.xyz"]
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+solana-rpc-client = "3.0.0"
+solana-loader-v3-interface = "6.1.0"
+solana-account = "3.3.0"
+solana-pubkey = "4.0.0"
+solana-commitment-config = "3.1.0"
+
+serde = { version = "1.0.219", features = ["derive"] }
+bs58 = "0.5.1"
+wincode = { version = "0.2.5", features = ["derive"] }
+
+tokio = { version = "1.49.0", features = ["full"] }
+reqwest = { version = "0.12.23" }
+clap = { version = "4.5.46", features = ["derive"] }
+dotenvy = "0.15.7"
+env_logger = "0.11.8"
+log = "0.4.28"
+eyre = "0.6.12"
+serde_with = "3.16.1"
+itertools = "0.14.0"
+governor = "0.10.4"
+
+

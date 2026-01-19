@@ -4,13 +4,13 @@ use solana_pubkey::Pubkey;
 
 use super::constants::IDL_VARIANT_SET_BUFFER;
 use super::instruction::parse_idl_instruction_variant;
-use crate::core::types::{HeliusInstruction, HeliusTx};
+use crate::core::types::{ParsedInstruction, ParsedTransaction};
 
 /// Extracts the buffer account from an `__idl_set_buffer` instruction.
 ///
 /// For set_buffer, the account layout is: [buffer, idl_account, authority]
 fn extract_buffer_from_set_buffer(
-    instr: &HeliusInstruction,
+    instr: &ParsedInstruction,
     program_id: &Pubkey,
     idl_address: &Pubkey,
 ) -> Option<Pubkey> {
@@ -37,7 +37,7 @@ fn extract_buffer_from_set_buffer(
 
 /// Attempts to find the buffer used in an IDL-modifying transaction.
 pub(super) fn find_idl_buffer_in_transaction(
-    tx: &HeliusTx,
+    tx: &ParsedTransaction,
     program_id: &Pubkey,
     idl_address: &Pubkey,
 ) -> Option<Pubkey> {

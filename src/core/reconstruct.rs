@@ -1,12 +1,12 @@
 use crate::core::types::{
-    BPF_UPGRADEABLE_LOADER, HeliusTx, UpgradeableLoaderInstruction, WriteChunk,
+    BPF_UPGRADEABLE_LOADER, ParsedTransaction, UpgradeableLoaderInstruction, WriteChunk,
 };
 use eyre::eyre;
 use solana_pubkey::Pubkey;
 
 pub fn reconstruct_from_transactions(
     target: &Pubkey,
-    items: &[HeliusTx],
+    items: &[ParsedTransaction],
     total_len: usize,
 ) -> eyre::Result<Vec<u8>> {
     let mut chunks = Vec::new();

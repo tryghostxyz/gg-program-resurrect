@@ -1,13 +1,13 @@
 use crate::core::{
     helius::Helius,
     types::{
-        BPF_UPGRADEABLE_LOADER, ExtendEntry, HeliusInstruction, ProgramChangeEntries, UpgradeEntry,
+        BPF_UPGRADEABLE_LOADER, ExtendEntry, ParsedInstruction, ProgramChangeEntries, UpgradeEntry,
         UpgradeableLoaderInstruction,
     },
+    SlotPosition,
 };
 use eyre::eyre;
 use solana_pubkey::Pubkey;
-use solana_rpc_client::api::response::transaction::Signature;
 use std::collections::BTreeMap;
 use wincode::Deserialize;
 
@@ -16,35 +16,23 @@ pub async fn collect_program_change_entries(
     program_data_pubkey: &Pubkey,
     min_slot: u64,
 ) -> eyre::Result<ProgramChangeEntries> {
-    let mut before: Option<Signature> = None;
-    let mut upgrades: BTreeMap<u64, UpgradeEntry> = BTreeMap::new();
-    let mut extensions: BTreeMap<u64, ExtendEntry> = BTreeMap::new();
+    let mut upgrades: BTreeMap<SlotPosition, UpgradeEntry> = BTreeMap::new();
+    let mut extensions: BTreeMap<SlotPosition, ExtendEntry> = BTreeMap::new();
 
-    loop {
-        let batch = helius.fetch_txs_for_account(program_data_pubkey, &before).await?;
-        if batch.is_empty() {
-            break;
+    // Fetch all transactions for the program data account
+    let all_txs = helius.keep_fetching_txs_for_account(program_data_pubkey).await?;
+
+    for tx in &all_txs {
+        let position = tx.position();
+        if position.slot() < min_slot {
+            continue;
         }
-
-        for tx in &batch {
-            let Some(slot) = tx.slot else {
-                continue;
-            };
-            if slot < min_slot {
-                return Ok(ProgramChangeEntries {
-                    upgrades: upgrades.into_values().collect(),
-                    extensions: extensions.into_values().collect(),
-                });
-            }
-            let Some(instrs) = &tx.instructions else {
-                continue;
-            };
-            for instr in instrs {
-                process_instruction(instr, slot, &mut upgrades, &mut extensions)?;
-            }
+        let Some(instrs) = &tx.instructions else {
+            continue;
+        };
+        for instr in instrs {
+            process_instruction(instr, position, &mut upgrades, &mut extensions)?;
         }
-
-        before = batch.last().and_then(|tx| tx.signature);
     }
 
     Ok(ProgramChangeEntries {
@@ -54,10 +42,10 @@ pub async fn collect_program_change_entries(
 }
 
 fn process_instruction(
-    instr: &HeliusInstruction,
-    slot: u64,
-    upgrades: &mut BTreeMap<u64, UpgradeEntry>,
-    extensions: &mut BTreeMap<u64, ExtendEntry>,
+    instr: &ParsedInstruction,
+    position: SlotPosition,
+    upgrades: &mut BTreeMap<SlotPosition, UpgradeEntry>,
+    extensions: &mut BTreeMap<SlotPosition, ExtendEntry>,
 ) -> eyre::Result<()> {
     if instr.program_id == BPF_UPGRADEABLE_LOADER {
         let raw = bs58::decode(&instr.data).into_vec()?;
@@ -66,18 +54,18 @@ fn process_instruction(
                 UpgradeableLoaderInstruction::Upgrade => {
                     let accounts = instr.accounts.clone().unwrap_or_default();
                     let buffer = accounts.get(2).ok_or(eyre!("missing buffer"))?;
-                    upgrades.entry(slot).or_insert(UpgradeEntry { slot, buffer: *buffer });
+                    upgrades.entry(position).or_insert(UpgradeEntry { position, buffer: *buffer });
                 }
                 UpgradeableLoaderInstruction::DeployWithMaxDataLen { .. } => {
                     let accounts = instr.accounts.clone().unwrap_or_default();
                     let buffer = accounts.get(3).ok_or(eyre!("missing buffer"))?;
-                    upgrades.entry(slot).or_insert(UpgradeEntry { slot, buffer: *buffer });
+                    upgrades.entry(position).or_insert(UpgradeEntry { position, buffer: *buffer });
                 }
                 UpgradeableLoaderInstruction::ExtendProgram { additional_bytes } => {
-                    extensions.entry(slot).or_insert(ExtendEntry { slot, additional_bytes });
+                    extensions.entry(position).or_insert(ExtendEntry { position, additional_bytes });
                 }
                 UpgradeableLoaderInstruction::ExtendProgramChecked { additional_bytes } => {
-                    extensions.entry(slot).or_insert(ExtendEntry { slot, additional_bytes });
+                    extensions.entry(position).or_insert(ExtendEntry { position, additional_bytes });
                 }
                 _ => {}
             }
@@ -86,7 +74,7 @@ fn process_instruction(
 
     if let Some(inner) = &instr.inner_instructions {
         for inner_instr in inner {
-            process_instruction(inner_instr, slot, upgrades, extensions)?;
+            process_instruction(inner_instr, position, upgrades, extensions)?;
         }
     }
 

@@ -6,11 +6,11 @@ use super::constants::{
     IDL_IX_TAG_LE, IDL_VARIANT_CREATE, IDL_VARIANT_SET_BUFFER, IDL_VARIANT_WRITE,
 };
 use super::types::IdlModificationType;
-use crate::core::types::HeliusInstruction;
+use crate::core::types::ParsedInstruction;
 
 /// Classifies an IDL instruction by its type.
 pub(super) fn classify_idl_instruction(
-    instr: &HeliusInstruction,
+    instr: &ParsedInstruction,
     program_id: &Pubkey,
     idl_address: &Pubkey,
 ) -> Option<IdlModificationType> {
@@ -36,7 +36,7 @@ pub(super) fn classify_idl_instruction(
 }
 
 /// Parses an IDL instruction and returns the variant if valid.
-pub(super) fn parse_idl_instruction_variant(instr: &HeliusInstruction) -> Option<u8> {
+pub(super) fn parse_idl_instruction_variant(instr: &ParsedInstruction) -> Option<u8> {
     let raw = bs58::decode(&instr.data).into_vec().ok()?;
     if raw.len() < 9 {
         return None;

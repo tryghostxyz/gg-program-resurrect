@@ -2,6 +2,8 @@
 
 use solana_rpc_client::api::response::transaction::Signature;
 
+use crate::core::SlotPosition;
+
 /// Identifies the type of IDL modification in a transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdlModificationType {
@@ -29,14 +31,14 @@ impl std::fmt::Display for IdlModificationType {
 /// An IDL event detected on the IDL account.
 #[derive(Debug, Clone)]
 pub struct IdlEvent {
-    pub slot: u64,
+    pub position: SlotPosition,
     pub signature: Signature,
     pub modification_type: IdlModificationType,
 }
 
-/// Represents a Write instruction with its slot for ordering.
+/// Represents a Write instruction with its position for ordering.
 #[derive(Debug, Clone)]
 pub(crate) struct IdlWriteEntry {
-    pub slot: u64,
+    pub position: SlotPosition,
     pub data: Vec<u8>,
 }

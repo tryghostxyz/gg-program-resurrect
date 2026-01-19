@@ -5,7 +5,7 @@ use solana_pubkey::Pubkey;
 
 use super::constants::{IDL_IX_TAG_LE, IDL_VARIANT_WRITE};
 use super::types::IdlWriteEntry;
-use crate::core::types::{HeliusInstruction, HeliusTx};
+use crate::core::types::{ParsedInstruction, ParsedTransaction};
 
 /// Collects IDL Write data from transactions for a buffer/IDL account.
 ///
@@ -18,23 +18,21 @@ use crate::core::types::{HeliusInstruction, HeliusTx};
 /// - 4 bytes: Vec<u8> length (u32 LE)
 /// - N bytes: data
 pub(super) fn collect_idl_writes_from_transactions(
-    txs: &[HeliusTx],
+    txs: &[ParsedTransaction],
     program_id: &Pubkey,
     target_account: &Pubkey,
 ) -> Vec<IdlWriteEntry> {
     let mut writes = Vec::new();
 
     for tx in txs {
-        let Some(slot) = tx.slot else {
-            continue;
-        };
+        let position = tx.position();
         let Some(instrs) = &tx.instructions else {
             continue;
         };
 
         for instr in instrs {
             if let Some(data) = extract_idl_write_data(instr, program_id, target_account) {
-                writes.push(IdlWriteEntry { slot, data });
+                writes.push(IdlWriteEntry { position, data });
             }
             // Also check inner instructions
             if let Some(inner) = &instr.inner_instructions {
@@ -42,15 +40,15 @@ pub(super) fn collect_idl_writes_from_transactions(
                     if let Some(data) =
                         extract_idl_write_data(inner_instr, program_id, target_account)
                     {
-                        writes.push(IdlWriteEntry { slot, data });
+                        writes.push(IdlWriteEntry { position, data });
                     }
                 }
             }
         }
     }
 
-    // Sort by slot ascending (oldest first) - writes are appended in order
-    writes.sort_by_key(|w| w.slot);
+    // Sort by position ascending (oldest first) - writes are appended in order
+    writes.sort_by_key(|w| w.position);
     writes
 }
 
@@ -58,7 +56,7 @@ pub(super) fn collect_idl_writes_from_transactions(
 ///
 /// Returns the data bytes if this is a valid Write instruction targeting the account.
 fn extract_idl_write_data(
-    instr: &HeliusInstruction,
+    instr: &ParsedInstruction,
     program_id: &Pubkey,
     target_account: &Pubkey,
 ) -> Option<Vec<u8>> {

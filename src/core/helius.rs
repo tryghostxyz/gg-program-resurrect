@@ -1,4 +1,6 @@
-use crate::core::types::HeliusTx;
+//! Helius API client for fetching transactions and accounts.
+
+use crate::core::types::{HeliusTransaction, ParsedTransaction, TransactionProvider};
 use eyre::eyre;
 use itertools::Itertools;
 use log::debug;
@@ -7,9 +9,7 @@ use serde::Serialize;
 use solana_account::Account;
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
-use solana_rpc_client::{
-    api::response::transaction::Signature, nonblocking::rpc_client::RpcClient,
-};
+use solana_rpc_client::nonblocking::rpc_client::RpcClient;
 use std::{env, num::NonZeroU32, sync::Arc};
 
 use governor::{
@@ -59,26 +59,24 @@ impl Helius {
         Ok(self.rpc.get_account(pubkey).await?)
     }
 
+    /// Fetches all transactions for an account, handling pagination internally.
     pub async fn keep_fetching_txs_for_account(
         &self,
         address: &Pubkey,
-    ) -> eyre::Result<Vec<HeliusTx>> {
-        let mut all: Vec<HeliusTx> = Vec::new();
-        let mut before = None;
+    ) -> eyre::Result<Vec<ParsedTransaction>> {
+        let mut all: Vec<ParsedTransaction> = Vec::new();
+        let mut before_signature: Option<String> = None;
         let mut page = 0;
 
         loop {
-            let mut batch = fetch_helius_transactions_page(
-                &self.http,
-                &self.key,
-                self.limiter.as_deref(),
-                address,
-                &before,
-            )
-            .await?;
+            let batch = self
+                .fetch_transactions_page(address, before_signature.as_deref())
+                .await?;
+
             if batch.is_empty() {
                 break;
             }
+
             page += 1;
             debug!(
                 "Fetched page {} for {} ({} txs, total {})",
@@ -87,65 +85,72 @@ impl Helius {
                 batch.len(),
                 all.len() + batch.len()
             );
-            before = batch.last().and_then(|item| item.signature);
-            all.append(&mut batch);
+
+            // Get the last signature for pagination
+            before_signature = batch.last().and_then(|tx| tx.signature.map(|s| s.to_string()));
+
+            all.extend(batch);
         }
 
-        debug!("Finished fetching {} for {} ({} total txs)", page, address, all.len());
+        debug!("Finished fetching {} pages for {} ({} total txs)", page, address, all.len());
         Ok(all.into_iter().unique_by(|tx| tx.signature).collect())
     }
 
-    pub async fn fetch_txs_for_account(
+    /// Fetches a single page of transactions using the REST API.
+    async fn fetch_transactions_page(
         &self,
         address: &Pubkey,
-        before: &Option<Signature>,
-    ) -> eyre::Result<Vec<HeliusTx>> {
-        fetch_helius_transactions_page(
-            &self.http,
-            &self.key,
-            self.limiter.as_deref(),
-            address,
-            before,
-        )
-        .await
+        before_signature: Option<&str>,
+    ) -> eyre::Result<Vec<ParsedTransaction>> {
+        self.throttle().await;
+
+        let url = format!("{HELIUS_API_BASE}/addresses/{address}/transactions");
+        let params = RestParams {
+            sort_order: "desc".to_string(),
+            api_key: self.key.to_string(),
+            limit: 100,
+            before_signature: before_signature.map(|s| s.to_string()),
+        };
+
+        let resp = self.http.get(&url).query(&params).send().await?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(eyre!("Helius API error {}: {}", status, body));
+        }
+
+        let body = resp.text().await?;
+        debug!("Helius REST response length: {} bytes", body.len());
+
+        let helius_txs: Vec<HeliusTransaction> = serde_json::from_str(&body).map_err(|e| {
+            debug!("Failed to parse response: {}", &body[..body.len().min(500)]);
+            eyre!("Failed to parse Helius response: {}", e)
+        })?;
+
+        // Convert to generic ParsedTransaction format
+        let txs = helius_txs
+            .into_iter()
+            .filter_map(|tx| tx.into_parsed())
+            .collect();
+
+        Ok(txs)
+    }
+}
+
+/// Implement the TransactionProvider trait for Helius
+impl TransactionProvider for Helius {
+    async fn fetch_transactions(&self, address: &Pubkey) -> eyre::Result<Vec<ParsedTransaction>> {
+        self.keep_fetching_txs_for_account(address).await
     }
 }
 
 #[derive(Debug, Serialize)]
-struct Params {
+struct RestParams {
     sort_order: String,
     #[serde(rename = "api-key")]
     api_key: String,
     limit: usize,
     #[serde(rename = "before-signature", skip_serializing_if = "Option::is_none")]
     before_signature: Option<String>,
-}
-
-async fn fetch_helius_transactions_page(
-    http: &Client,
-    api_key: &str,
-    limiter: Option<&DirectLimiter>,
-    address: &Pubkey,
-    before_signature: &Option<Signature>,
-) -> eyre::Result<Vec<HeliusTx>> {
-    if let Some(l) = limiter {
-        l.until_ready().await;
-    }
-
-    let url = format!("{HELIUS_API_BASE}/addresses/{address}/transactions");
-    let params = Params {
-        sort_order: "desc".to_string(),
-        api_key: api_key.to_string(),
-        limit: 100,
-        before_signature: before_signature.as_ref().map(|s| s.to_string()),
-    };
-
-    let resp = http.get(&url).query(&params).send().await?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(eyre!("Helius API error {}", status));
-    }
-
-    Ok(resp.json::<Vec<HeliusTx>>().await?)
 }

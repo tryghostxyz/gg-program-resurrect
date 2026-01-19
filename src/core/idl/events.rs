@@ -2,7 +2,6 @@
 
 use log::info;
 use solana_pubkey::Pubkey;
-use solana_rpc_client::api::response::transaction::Signature;
 
 use super::instruction::classify_idl_instruction;
 use super::types::{IdlEvent, IdlModificationType};
@@ -20,67 +19,57 @@ pub(super) async fn collect_anchor_idl_events(
     min_slot: u64,
 ) -> eyre::Result<Vec<IdlEvent>> {
     let mut events = Vec::new();
-    let mut before: Option<Signature> = None;
 
-    loop {
-        let batch = helius.fetch_txs_for_account(idl_address, &before).await?;
-        if batch.is_empty() {
-            break;
+    // Fetch all transactions for the IDL account
+    let all_txs = helius.keep_fetching_txs_for_account(idl_address).await?;
+
+    for tx in &all_txs {
+        let position = tx.position();
+        if position.slot() < min_slot {
+            continue;
         }
 
-        for tx in &batch {
-            let Some(slot) = tx.slot else {
-                continue;
-            };
-            if slot < min_slot {
-                // Log summary before returning
-                log_events_summary(&events);
-                return Ok(events);
-            }
-            let Some(instrs) = &tx.instructions else {
-                continue;
-            };
+        let Some(instrs) = &tx.instructions else {
+            continue;
+        };
 
-            // Determine the type of IDL modification
-            let mut mod_type: Option<IdlModificationType> = None;
+        // Determine the type of IDL modification
+        let mut mod_type: Option<IdlModificationType> = None;
 
-            for instr in instrs {
-                if let Some(t) = classify_idl_instruction(instr, program_id, idl_address) {
-                    // SetBuffer takes precedence
-                    if t == IdlModificationType::SetBuffer {
-                        mod_type = Some(t);
-                        break;
-                    }
-                    if mod_type.is_none() || t == IdlModificationType::Create {
-                        mod_type = Some(t);
-                    }
+        for instr in instrs {
+            if let Some(t) = classify_idl_instruction(instr, program_id, idl_address) {
+                // SetBuffer takes precedence
+                if t == IdlModificationType::SetBuffer {
+                    mod_type = Some(t);
+                    break;
                 }
-                // Check inner instructions
-                if let Some(inner) = &instr.inner_instructions {
-                    for inner_instr in inner {
-                        if let Some(t) =
-                            classify_idl_instruction(inner_instr, program_id, idl_address)
-                        {
-                            if t == IdlModificationType::SetBuffer {
-                                mod_type = Some(t);
-                                break;
-                            }
-                            if mod_type.is_none() || t == IdlModificationType::Create {
-                                mod_type = Some(t);
-                            }
+                if mod_type.is_none() || t == IdlModificationType::Create {
+                    mod_type = Some(t);
+                }
+            }
+            // Check inner instructions
+            if let Some(inner) = &instr.inner_instructions {
+                for inner_instr in inner {
+                    if let Some(t) =
+                        classify_idl_instruction(inner_instr, program_id, idl_address)
+                    {
+                        if t == IdlModificationType::SetBuffer {
+                            mod_type = Some(t);
+                            break;
+                        }
+                        if mod_type.is_none() || t == IdlModificationType::Create {
+                            mod_type = Some(t);
                         }
                     }
                 }
             }
-
-            if let Some(t) = mod_type {
-                if let Some(sig) = tx.signature {
-                    events.push(IdlEvent { slot, signature: sig, modification_type: t });
-                }
-            }
         }
 
-        before = batch.last().and_then(|tx| tx.signature);
+        if let Some(t) = mod_type {
+            if let Some(sig) = tx.signature {
+                events.push(IdlEvent { position, signature: sig, modification_type: t });
+            }
+        }
     }
 
     log_events_summary(&events);
@@ -111,15 +100,15 @@ fn log_events_summary(events: &[IdlEvent]) {
                 || e.modification_type == IdlModificationType::SetBuffer
         })
         .collect();
-    version_events.sort_by_key(|e| e.slot);
+    version_events.sort_by_key(|e| e.position);
 
     if !version_events.is_empty() {
         info!("IDL version boundaries (chronological):");
         for (i, event) in version_events.iter().enumerate() {
             info!(
-                "  [{}] slot {} - {}",
+                "  [{}] {} - {}",
                 i + 1,
-                event.slot,
+                event.position,
                 event.modification_type
             );
         }
@@ -148,7 +137,7 @@ pub async fn collect_anchor_idl_versions(
             e.modification_type == IdlModificationType::Create
                 || e.modification_type == IdlModificationType::SetBuffer
         })
-        .map(|e| IdlVersionEntry { slot: e.slot, signature: e.signature })
+        .map(|e| IdlVersionEntry { position: e.position, signature: e.signature })
         .collect();
 
     Ok(versions)

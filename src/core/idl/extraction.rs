@@ -7,7 +7,8 @@ use super::buffer::find_idl_buffer_in_transaction;
 use super::decompression::{decompress_anchor_idl, decompress_raw_idl};
 use super::writes::{collect_idl_writes_from_transactions, reconstruct_idl_from_writes};
 use crate::core::helius::Helius;
-use crate::core::types::{HeliusTx, IdlVersionEntry};
+use crate::core::types::{IdlVersionEntry, ParsedTransaction};
+use crate::core::SlotPosition;
 
 /// Tries to extract IDL content from a transaction.
 ///
@@ -20,9 +21,9 @@ pub async fn extract_anchor_idl_from_slot(
     program_id: &Pubkey,
     idl_address: &Pubkey,
     version: &IdlVersionEntry,
-    all_idl_txs: &[HeliusTx],
+    all_idl_txs: &[ParsedTransaction],
     is_most_recent: bool,
-    next_version_slot: Option<u64>,
+    next_version_position: Option<SlotPosition>,
 ) -> eyre::Result<Option<String>> {
     // Find the transaction for this version
     let tx = all_idl_txs.iter().find(|tx| tx.signature == Some(version.signature));
@@ -35,24 +36,24 @@ pub async fn extract_anchor_idl_from_slot(
     // Check if this is a set_buffer operation
     if let Some(buffer) = find_idl_buffer_in_transaction(tx, program_id, idl_address) {
         info!(
-            "Slot {} is SetBuffer: fetching writes from buffer {}",
-            version.slot, buffer
+            "Position {} is SetBuffer: fetching writes from buffer {}",
+            version.position, buffer
         );
 
         // Fetch all transactions for the buffer
         let buffer_txs = helius.keep_fetching_txs_for_account(&buffer).await?;
 
-        // Collect writes to the buffer (sorted by slot, oldest first)
+        // Collect writes to the buffer (sorted by position, oldest first)
         let writes = collect_idl_writes_from_transactions(&buffer_txs, program_id, &buffer);
 
         if !writes.is_empty() {
-            let first_slot = writes.first().map(|w| w.slot).unwrap_or(0);
-            let last_slot = writes.last().map(|w| w.slot).unwrap_or(0);
+            let first_pos = writes.first().map(|w| w.position);
+            let last_pos = writes.last().map(|w| w.position);
             info!(
-                "  Buffer reconstruction: {} Write txs spanning slots {}..{} ({} bytes total)",
+                "  Buffer reconstruction: {} Write txs spanning {:?}..{:?} ({} bytes total)",
                 writes.len(),
-                first_slot,
-                last_slot,
+                first_pos,
+                last_pos,
                 writes.iter().map(|w| w.data.len()).sum::<usize>()
             );
 
@@ -84,24 +85,23 @@ pub async fn extract_anchor_idl_from_slot(
     }
 
     // Try to find direct writes to the IDL account
-    // For Create operations, writes happen AFTER the create slot, so we filter:
-    // - slot >= version.slot (include this version's slot and after)
-    // - slot < next_version_slot (don't include writes that belong to next version)
-    let range_desc = match next_version_slot {
-        Some(next) => format!("slots {}..{}", version.slot, next),
-        None => format!("slots {}..HEAD", version.slot),
+    // For Create operations, writes happen AFTER the create position, so we filter:
+    // - position >= version.position (include this version's position and after)
+    // - position < next_version_position (don't include writes that belong to next version)
+    let range_desc = match next_version_position {
+        Some(next) => format!("{}..{}", version.position, next),
+        None => format!("{}..HEAD", version.position),
     };
     info!(
-        "Slot {} is Create/direct: collecting writes in {}",
-        version.slot, range_desc
+        "Position {} is Create/direct: collecting writes in {}",
+        version.position, range_desc
     );
 
     let txs_in_range: Vec<_> = all_idl_txs
         .iter()
         .filter(|t| {
-            t.slot.is_some_and(|s| {
-                s >= version.slot && next_version_slot.is_none_or(|next| s < next)
-            })
+            let pos = t.position();
+            pos >= version.position && next_version_position.is_none_or(|next| pos < next)
         })
         .collect();
 
@@ -112,13 +112,13 @@ pub async fn extract_anchor_idl_from_slot(
     );
 
     if !writes.is_empty() {
-        let first_slot = writes.first().map(|w| w.slot).unwrap_or(0);
-        let last_slot = writes.last().map(|w| w.slot).unwrap_or(0);
+        let first_pos = writes.first().map(|w| w.position);
+        let last_pos = writes.last().map(|w| w.position);
         info!(
-            "  Direct reconstruction: {} Write txs spanning slots {}..{} ({} bytes total)",
+            "  Direct reconstruction: {} Write txs spanning {:?}..{:?} ({} bytes total)",
             writes.len(),
-            first_slot,
-            last_slot,
+            first_pos,
+            last_pos,
             writes.iter().map(|w| w.data.len()).sum::<usize>()
         );
 
@@ -169,6 +169,6 @@ pub async fn extract_anchor_idl_from_slot(
         }
     }
 
-    warn!("Could not extract IDL data for slot {}", version.slot);
+    warn!("Could not extract IDL data for position {}", version.position);
     Ok(None)
 }

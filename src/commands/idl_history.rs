@@ -39,15 +39,7 @@ async fn process_anchor_idl(
 ) -> eyre::Result<()> {
     let idl_address = derive_anchor_idl_address(program);
     info!("Checking Anchor IDL at {}", idl_address);
-
-    // Check if the IDL account has any transactions
-    let test_txs = helius.fetch_txs_for_account(&idl_address, &None).await?;
-    if test_txs.is_empty() {
-        info!("No Anchor IDL found for program {}", program);
-        return Ok(());
-    }
-
-    info!("Found Anchor IDL account, collecting versions...");
+    info!("Collecting Anchor IDL versions...");
 
     // Collect all versions
     let mut versions =
@@ -58,8 +50,8 @@ async fn process_anchor_idl(
         return Ok(());
     }
 
-    // Sort versions by slot ascending to determine next_version_slot for each
-    versions.sort_by_key(|v| v.slot);
+    // Sort versions by position ascending to determine next_version_slot for each
+    versions.sort_by_key(|v| v.position);
 
     info!("Found {} Anchor IDL version(s)", versions.len());
 
@@ -70,25 +62,26 @@ async fn process_anchor_idl(
     let anchor_dir = program_dir.join("anchor");
     tokio::fs::create_dir_all(&anchor_dir).await?;
 
-    // Find the most recent slot
-    let most_recent_slot = versions.iter().map(|v| v.slot).max().unwrap_or(0);
+    // Find the most recent position
+    let most_recent_position = versions.iter().map(|v| v.position).max();
 
     // Process versions sequentially for clean logs
     for (i, version) in versions.iter().enumerate() {
-        let next_version_slot = versions.get(i + 1).map(|v| v.slot);
-        let is_most_recent = version.slot == most_recent_slot;
+        let next_version_position = versions.get(i + 1).map(|v| v.position);
+        let is_most_recent = Some(version.position) == most_recent_position;
 
-        let out_path = anchor_dir.join(format!("{}.json", version.slot));
+        // Use slot for filename (position format "slot:tx_index" would be awkward)
+        let out_path = anchor_dir.join(format!("{}.json", version.position.slot()));
         if tokio::fs::metadata(&out_path).await.is_ok() {
-            info!("Skipping slot {} (already stored)", version.slot);
+            info!("Skipping position {} (already stored)", version.position);
             continue;
         }
 
         info!(
-            "Extracting IDL [{}/{}] slot {}",
+            "Extracting IDL [{}/{}] position {}",
             i + 1,
             versions.len(),
-            version.slot
+            version.position
         );
 
         match extract_anchor_idl_from_slot(
@@ -98,7 +91,7 @@ async fn process_anchor_idl(
             version,
             &all_idl_txs,
             is_most_recent,
-            next_version_slot,
+            next_version_position,
         )
         .await
         {
@@ -111,15 +104,15 @@ async fn process_anchor_idl(
                         info!("Wrote {}", out_path.display());
                     }
                     Err(e) => {
-                        warn!("Invalid JSON for slot {}: {}", version.slot, e);
+                        warn!("Invalid JSON for position {}: {}", version.position, e);
                     }
                 }
             }
             Ok(None) => {
-                warn!("Could not extract IDL for slot {}", version.slot);
+                warn!("Could not extract IDL for position {}", version.position);
             }
             Err(e) => {
-                warn!("Error extracting IDL for slot {}: {}", version.slot, e);
+                warn!("Error extracting IDL for position {}: {}", version.position, e);
             }
         }
     }

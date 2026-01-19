@@ -45,9 +45,9 @@ pub async fn reconstruct_older_versions(
         return Ok(());
     }
 
-    let mut extensions_by_slot: Vec<_> = changes.extensions.clone();
-    extensions_by_slot.sort_by(|a, b| b.slot.cmp(&a.slot));
-    let extensions_by_slot = Arc::new(extensions_by_slot);
+    let mut extensions_by_position: Vec<_> = changes.extensions.clone();
+    extensions_by_position.sort_by(|a, b| b.position.cmp(&a.position));
+    let extensions_by_position = Arc::new(extensions_by_position);
 
     let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
     let mut join_set: JoinSet<eyre::Result<()>> = JoinSet::new();
@@ -55,27 +55,28 @@ pub async fn reconstruct_older_versions(
     for entry in changes.upgrades {
         let helius = helius.clone();
         let program_dir = program_dir.clone();
-        let extensions_by_slot = extensions_by_slot.clone();
+        let extensions_by_position = extensions_by_position.clone();
         let sem = semaphore.clone();
 
         join_set.spawn(async move {
             let _permit = sem.acquire_owned().await?;
 
-            let out_path = program_dir.join(format!("{}.so", entry.slot));
+            // Use slot for filename (position format "slot:tx_index" would be awkward)
+            let out_path = program_dir.join(format!("{}.so", entry.position.slot()));
             if tokio::fs::metadata(&out_path).await.is_ok() {
-                info!("Skipping slot {} (already stored)", entry.slot);
+                info!("Skipping position {} (already stored)", entry.position);
                 return Ok(());
             }
 
-            info!("Reconstructing slot {} from buffer {}", entry.slot, entry.buffer);
+            info!("Reconstructing position {} from buffer {}", entry.position, entry.buffer);
             // prgm len >= max write buffer offset+data so we have to track total len for checksums
             // to match
-            let extensions_after_this_slot: usize = extensions_by_slot
+            let extensions_after_this: usize = extensions_by_position
                 .iter()
-                .filter(|ext| ext.slot > entry.slot)
+                .filter(|ext| ext.position > entry.position)
                 .map(|ext| ext.additional_bytes as usize)
                 .sum();
-            let total_len = current_program_len - extensions_after_this_slot;
+            let total_len = current_program_len - extensions_after_this;
             let buffer_txs = helius.keep_fetching_txs_for_account(&entry.buffer).await?;
             let reconstructed =
                 reconstruct_from_transactions(&entry.buffer, &buffer_txs, total_len)?;

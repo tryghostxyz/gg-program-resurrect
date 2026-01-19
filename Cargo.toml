@@ -27,5 +27,7 @@ eyre = "0.6.12"
 serde_with = "3.16.1"
 itertools = "0.14.0"
 governor = "0.10.4"
+flate2 = "1.0"
+serde_json = "1.0"
 
 

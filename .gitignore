@@ -5,4 +5,5 @@ save.json
 signatures.json
 *.so
 /historical/
+/historical-idl/
 .idea/

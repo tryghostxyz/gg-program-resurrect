@@ -2,13 +2,19 @@ use serde::Deserialize;
 use serde_with::{DisplayFromStr, serde_as};
 use solana_pubkey::{Pubkey, pubkey};
 use solana_rpc_client::api::response::transaction::Signature;
-use wincode::SchemaRead;
-use wincode::containers::Pod;
+use wincode::{SchemaRead, containers::Pod};
 
 pub const BPF_UPGRADEABLE_LOADER: Pubkey = pubkey!("BPFLoaderUpgradeab1e11111111111111111111111");
 
+/// Represents a version of an IDL at a particular slot
+#[derive(Debug, Clone)]
+pub struct IdlVersionEntry {
+    pub slot: u64,
+    pub signature: Signature,
+}
+
 #[serde_as]
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct HeliusTx {
     #[serde_as(as = "Option<DisplayFromStr>")]
     pub signature: Option<Signature>,

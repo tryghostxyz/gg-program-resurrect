@@ -1,18 +1,16 @@
-use std::path::Path;
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use eyre::eyre;
 use log::info;
 use solana_loader_v3_interface::state::UpgradeableLoaderState::Program;
 use solana_pubkey::Pubkey;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
+use tokio::{sync::Semaphore, task::JoinSet};
 use wincode::Deserialize;
 
-use crate::core::helius::Helius;
-use crate::core::reconstruct::reconstruct_from_transactions;
-use crate::core::types::UpgradeableLoaderState;
-use crate::core::upgrades::collect_program_change_entries;
+use crate::core::{
+    helius::Helius, reconstruct::reconstruct_from_transactions, types::UpgradeableLoaderState,
+    upgrades::collect_program_change_entries,
+};
 
 pub async fn reconstruct_older_versions(
     program: &Pubkey,
@@ -70,7 +68,8 @@ pub async fn reconstruct_older_versions(
             }
 
             info!("Reconstructing slot {} from buffer {}", entry.slot, entry.buffer);
-            // prgm len >= max write buffer offset+data so we have to track total len for checksums to match
+            // prgm len >= max write buffer offset+data so we have to track total len for checksums
+            // to match
             let extensions_after_this_slot: usize = extensions_by_slot
                 .iter()
                 .filter(|ext| ext.slot > entry.slot)

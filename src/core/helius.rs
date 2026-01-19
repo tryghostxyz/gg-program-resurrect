@@ -1,17 +1,22 @@
 use crate::core::types::HeliusTx;
 use eyre::eyre;
 use itertools::Itertools;
+use log::debug;
 use reqwest::Client;
 use serde::Serialize;
 use solana_account::Account;
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
-use solana_rpc_client::api::response::transaction::Signature;
-use solana_rpc_client::nonblocking::rpc_client::RpcClient;
+use solana_rpc_client::{
+    api::response::transaction::Signature, nonblocking::rpc_client::RpcClient,
+};
 use std::{env, num::NonZeroU32, sync::Arc};
 
-use governor::state::direct::NotKeyed;
-use governor::{Quota, RateLimiter, clock::DefaultClock, state::InMemoryState};
+use governor::{
+    Quota, RateLimiter,
+    clock::DefaultClock,
+    state::{InMemoryState, direct::NotKeyed},
+};
 
 const HELIUS_RPC_BASE: &str = "https://mainnet.helius-rpc.com";
 const HELIUS_API_BASE: &str = "https://api-mainnet.helius-rpc.com/v0";
@@ -31,7 +36,9 @@ impl Helius {
         let rpc_url = format!("{HELIUS_RPC_BASE}/?api-key={api_key}");
 
         let rpc = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::finalized());
-        let http = Client::new();
+        let http = Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?;
 
         let q =
             Quota::per_second(NonZeroU32::new(max_rps).ok_or_else(|| eyre!("invalid max_rps"))?);
@@ -58,6 +65,7 @@ impl Helius {
     ) -> eyre::Result<Vec<HeliusTx>> {
         let mut all: Vec<HeliusTx> = Vec::new();
         let mut before = None;
+        let mut page = 0;
 
         loop {
             let mut batch = fetch_helius_transactions_page(
@@ -71,10 +79,19 @@ impl Helius {
             if batch.is_empty() {
                 break;
             }
+            page += 1;
+            debug!(
+                "Fetched page {} for {} ({} txs, total {})",
+                page,
+                address,
+                batch.len(),
+                all.len() + batch.len()
+            );
             before = batch.last().and_then(|item| item.signature);
             all.append(&mut batch);
         }
 
+        debug!("Finished fetching {} for {} ({} total txs)", page, address, all.len());
         Ok(all.into_iter().unique_by(|tx| tx.signature).collect())
     }
 
